@@ -37,43 +37,48 @@ function markBusy(s) {
   updateButton(s);
   show(s, "有人正在手动控制");
 }
+function clearControlState(s) {
+  s.control = null;
+  clearTimeout(s.timer);
+  s.stop.disabled = true;
+}
+function applyStatus(s, status) {
+  const previouslyBusy = s.occupied;
+  const first = !s.allowed;
+  s.allowed = status.enabled;
+  s.root.hidden = false;
+  if (status.state === "occupied") {
+    clearControlState(s);
+    markBusy(s);
+    return;
+  }
+  s.occupied = false;
+  if (s.control && status.state !== "controlling") {
+    clearControlState(s);
+    show(s, "手动控制已结束");
+  } else if (!s.control && (first || previouslyBusy)) {
+    show(s, previouslyBusy ? "设备空闲，可以手动控制" : "打开投屏后即可操作");
+  }
+  updateButton(s);
+  reconcile();
+}
+function statusFailed(s, e) {
+  if (current !== s) return;
+  if (e.status === 404 || e.status === 403) {
+    s.allowed = false;
+    updateButton(s);
+    s.root.hidden = true;
+  } else if (!s.allowed) show(s, e.message);
+}
 async function pollStatus(s) {
   if (s.polling || s.beginning || s.ending) return;
   s.polling = true;
   const epoch = s.epoch;
   try {
     const status = await call(s.id, "/status");
-    if (current !== s || s.epoch !== epoch || s.beginning || s.ending) return;
-    const first = !s.allowed,
-      wasBusy = s.occupied;
-    s.allowed = status.enabled;
-    s.root.hidden = false;
-    if (status.state === "occupied") {
-      if (s.control) {
-        s.control = null;
-        clearTimeout(s.timer);
-        s.stop.disabled = true;
-      }
-      markBusy(s);
-      return;
-    }
-    s.occupied = false;
-    if (s.control && status.state !== "controlling") {
-      s.control = null;
-      clearTimeout(s.timer);
-      s.stop.disabled = true;
-      show(s, "手动控制已结束");
-    } else if (!s.control && (first || wasBusy)) {
-      show(s, wasBusy ? "设备空闲，可以手动控制" : "打开投屏后即可操作");
-    }
-    updateButton(s);
-    reconcile();
+    if (current === s && s.epoch === epoch && !s.beginning && !s.ending) applyStatus(s, status);
   } catch (e) {
-    if (current === s && (e.status === 404 || e.status === 403)) {
-      s.allowed = false;
-      updateButton(s);
-      s.root.hidden = true;
-    } else if (current === s && !s.allowed) show(s, e.message);
+    statusFailed(s, e);
   } finally {
     s.polling = false;
   }
@@ -104,7 +109,7 @@ async function end(s, expired = false) {
   }
 }
 async function begin(s) {
-  if (!s.allowed || s.occupied || s.control || s.beginning || s.ending) return;
+  if (s.start.disabled) return;
   s.attempted = true;
   s.epoch++;
   s.beginning = true;
@@ -135,7 +140,7 @@ function node(tag, text) {
 }
 function reconcile() {
   const route = location.pathname.match(/^\/fleet\/[^/]+\/devices\/(dev_[^/]+)\/?$/);
-  const id = route?.[1] ?? null;
+  const id = route?.[1];
   if (current && (current.id !== id || !current.root.isConnected)) {
     const s = current;
     current = null;
@@ -143,23 +148,27 @@ function reconcile() {
     s.root.remove();
     void end(s);
   }
+  const watch = watchButton();
+  if (current) refreshPlacement(current, watch);
+  else if (id && watch) mountControls(id, watch);
+}
+function watchButton() {
   const actions = document.querySelector("main .stream-page > header.page-head .page-actions");
-  const watch = Array.from(actions?.children ?? []).find(
+  return Array.from(actions?.children ?? []).find(
     (e) => e.matches("button") && ["Watch", "Stop watching"].includes(e.textContent.trim()),
   );
-  if (current) {
-    if (watch && current.root.nextElementSibling !== watch) watch.before(current.root);
-    if (
-      current.allowed &&
-      !current.occupied &&
-      !current.attempted &&
-      !current.watchStopped &&
-      document.querySelector(screenSelector)
-    )
-      void begin(current);
-    return;
-  }
-  if (!id || !watch) return;
+}
+function refreshPlacement(s, watch) {
+  if (watch && s.root.nextElementSibling !== watch) watch.before(s.root);
+  if (
+    !s.start.disabled &&
+    !s.attempted &&
+    !s.watchStopped &&
+    document.querySelector(screenSelector)
+  )
+    void begin(s);
+}
+function mountControls(id, watch) {
   const root = node("section"),
     start = node("button", "开始手动控制"),
     stop = node("button", "结束手动控制"),
@@ -224,25 +233,17 @@ document.addEventListener("click", async (event) => {
   }
 });
 let gesture;
-document.addEventListener("pointerdown", (event) => {
+function prepareDrag(event) {
   const s = current,
     canvas = document.querySelector(screenSelector);
-  if (
-    !s?.control ||
-    s.sending ||
-    gesture ||
-    !event.isPrimary ||
-    event.button !== 0 ||
-    event.target !== canvas
-  )
-    return;
+  if (!s?.control || s.sending || event.target !== canvas) return null;
   if (Date.now() >= Date.parse(s.control.expiresAt)) {
     void end(s, true);
-    return;
+    return null;
   }
   const start = point(canvas, event);
-  if (!start) return;
-  gesture = {
+  if (!start) return null;
+  return {
     s,
     canvas,
     start,
@@ -251,7 +252,12 @@ document.addEventListener("pointerdown", (event) => {
     id: event.pointerId,
     at: performance.now(),
   };
-  canvas.setPointerCapture(event.pointerId);
+}
+document.addEventListener("pointerdown", (event) => {
+  if (gesture || !event.isPrimary || event.button !== 0) return;
+  gesture = prepareDrag(event);
+  if (!gesture) return;
+  gesture.canvas.setPointerCapture(event.pointerId);
   event.preventDefault();
 });
 document.addEventListener("pointercancel", (event) => {
@@ -260,36 +266,29 @@ document.addEventListener("pointercancel", (event) => {
 document.addEventListener("lostpointercapture", (event) => {
   if (gesture?.id === event.pointerId) gesture = null;
 });
-document.addEventListener("pointerup", async (event) => {
-  if (gesture?.id !== event.pointerId) return;
-  const drag = gesture;
-  gesture = null;
-  const { s, canvas, start } = drag;
-  if (current !== s || !canvas.isConnected || !s.control || s.sending) return;
-  if (Date.now() >= Date.parse(s.control.expiresAt)) {
-    await end(s, true);
-    return;
-  }
+function gestureFromDrag(drag, event) {
+  const { canvas, start } = drag;
   const endPoint = point(canvas, event, true);
   if (
     !endPoint ||
     start.frameWidth !== endPoint.frameWidth ||
     start.frameHeight !== endPoint.frameHeight
-  ) {
-    show(s, "画面方向已变，请重新操作");
-    return;
+  )
+    return null;
+  if (Math.hypot(event.clientX - drag.mouseX, event.clientY - drag.mouseY) < 9) {
+    return { path: "/tap", body: endPoint, description: "已点击" };
   }
-  const swipe = Math.hypot(event.clientX - drag.mouseX, event.clientY - drag.mouseY) >= 9;
   const durationMs = Math.max(100, Math.min(1000, Math.round(performance.now() - drag.at)));
-  const path = swipe ? "/swipe" : "/tap";
-  const body = swipe ? { start, end: endPoint, durationMs } : endPoint;
+  return { path: "/swipe", body: { start, end: endPoint, durationMs }, description: "已滑动" };
+}
+async function sendGesture(s, { path, body, description }) {
   s.sending = true;
   try {
     const next = await call(s.id, path, { method: "POST", body });
     if (s.control) {
       s.control = next;
       scheduleExpiry(s);
-      show(s, (swipe ? "已滑动" : "已点击") + "；空闲计时重新开始");
+      show(s, description + "；空闲计时重新开始");
     }
   } catch (e) {
     if (e.code === "MANUAL_BUSY" || e.code === "MANUAL_ENDED") await pollStatus(s);
@@ -297,6 +296,23 @@ document.addEventListener("pointerup", async (event) => {
   } finally {
     s.sending = false;
   }
+}
+document.addEventListener("pointerup", async (event) => {
+  if (gesture?.id !== event.pointerId) return;
+  const drag = gesture;
+  gesture = null;
+  const { s, canvas } = drag;
+  if (current !== s || !canvas.isConnected || !s.control || s.sending) return;
+  if (Date.now() >= Date.parse(s.control.expiresAt)) {
+    await end(s, true);
+    return;
+  }
+  const payload = gestureFromDrag(drag, event);
+  if (!payload) {
+    show(s, "画面方向已变，请重新操作");
+    return;
+  }
+  await sendGesture(s, payload);
 });
 window.addEventListener("pagehide", () => {
   if (current) void end(current);

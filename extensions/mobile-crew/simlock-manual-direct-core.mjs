@@ -1,12 +1,12 @@
 export const IDLE_MS = 600000;
 
-export function validSession(session, now) {
+function validSession(session, now) {
   return Boolean(session && now < session.expiresAt);
 }
 export function extendSession(now) {
   return { expiresAt: now + IDLE_MS };
 }
-export function touchPoint(payload, dumpsys) {
+function touchPoint(payload, dumpsys) {
   if (!payload || typeof payload !== "object") return null;
   const { x, y, frameWidth, frameHeight } = payload;
   if (

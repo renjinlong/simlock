@@ -166,98 +166,84 @@ async function sendGesture(req, res, device, id, session, kind) {
     busy.delete(id);
   }
 }
+function occupied(res) {
+  return error(res, 409, "有人正在手动控制", "MANUAL_BUSY");
+}
+function controlState(id, key) {
+  const session = manualControls.get(id);
+  if (!session) return busy.has(id) ? "occupied" : "available";
+  if (session.owner !== key) return "occupied";
+  return session.starting ? "starting" : "controlling";
+}
+function reportStatus({ res, id, key }) {
+  writeJson(res, 200, { enabled: true, state: controlState(id, key) });
+}
+async function confirmClaim(device, id, key, session) {
+  try {
+    await confirmIdentity(device);
+    return manualControls.ready(id, session);
+  } catch {
+    manualControls.release(id, key, session);
+    return null;
+  }
+}
+async function startSession({ req, res, device, id, key }) {
+  req.resume();
+  if (busy.has(id) && !manualControls.get(id)) return occupied(res);
+  const claim = manualControls.reserve(id, key);
+  if (claim.state === "occupied") return occupied(res);
+  if (claim.state === "starting") return error(res, 409, "正在连接手动控制", "MANUAL_STARTING");
+  if (claim.state === "reserved") {
+    const ready = await confirmClaim(device, id, key, claim.session);
+    if (ready === null) return error(res, 503, "设备暂时不可连接");
+    if (!ready) return error(res, 409, "本次手动控制已结束", "MANUAL_ENDED");
+  }
+  writeJson(res, 200, { expiresAt: new Date(claim.session.expiresAt).toISOString() });
+}
+function stopSession({ req, res, id, key }) {
+  req.resume();
+  manualControls.release(id, key);
+  res.writeHead(204).end();
+}
+async function gestureRequest({ req, res, device, id, key, kind }) {
+  const session = manualControls.get(id);
+  if (session?.owner === key && !session.starting) {
+    await sendGesture(req, res, device, id, session, kind);
+    return;
+  }
+  req.resume();
+  if (session && session.owner !== key) return occupied(res);
+  error(res, 409, "手动控制已超时，请重新开始", "MANUAL_ENDED");
+}
+const manualOperations = new Map([
+  ["GET/status", reportStatus],
+  ["POST/sessions", startSession],
+  ["DELETE/sessions", stopSession],
+  ["POST/tap", gestureRequest],
+  ["POST/swipe", gestureRequest],
+]);
+async function browserKey(req, id) {
+  const token = req.headers.authorization?.match(/^Bearer (slk_[A-Za-z0-9_-]+)$/)?.[1];
+  const browser = req.headers["x-mobilecrew-session"];
+  if (!token || !/^[a-f0-9-]{36}$/.test(browser ?? "") || !(await canView(token))) return null;
+  return createHash("sha256")
+    .update(token + "\n" + browser + "\n" + id)
+    .digest("hex");
+}
 async function manual(req, res, url) {
   const route = url.pathname.match(
     /^\/mobile-crew-control\/(dev_[A-Za-z0-9-]+)\/(status|sessions|tap|swipe)$/,
   );
-  const device = devices.get(route?.[1]),
-    method = req.method;
-  const token = req.headers.authorization?.match(/^Bearer (slk_[A-Za-z0-9_-]+)$/)?.[1];
-  const browser = req.headers["x-mobilecrew-session"];
-  if (!route || !device) {
-    error(res, 404, "未知设备");
-    return;
-  }
-  if (!token || !/^[a-f0-9-]{36}$/.test(browser ?? "") || !(await canView(token))) {
-    error(res, 403, "请先登录 Simlock 控制台");
-    return;
-  }
-  if (method !== "GET" && !sameBrowser(req)) {
-    error(res, 403, "不允许从其他网页操作设备");
-    return;
-  }
-  const key = createHash("sha256")
-    .update(token + "\n" + browser + "\n" + route[1])
-    .digest("hex");
+  if (!route) return error(res, 404, "未知设备");
   const [, id, kind] = route;
-  const occupied = () => error(res, 409, "有人正在手动控制", "MANUAL_BUSY");
-  if (kind === "status" && method === "GET") {
-    const s = manualControls.get(id);
-    const state = !s
-      ? busy.has(id)
-        ? "occupied"
-        : "available"
-      : s.owner !== key
-        ? "occupied"
-        : s.starting
-          ? "starting"
-          : "controlling";
-    writeJson(res, 200, { enabled: true, state });
-    return;
-  }
-  if (kind === "sessions" && method === "POST") {
-    req.resume();
-    if (busy.has(id) && !manualControls.get(id)) {
-      occupied();
-      return;
-    }
-    const claim = manualControls.reserve(id, key);
-    if (claim.state === "occupied") {
-      occupied();
-      return;
-    }
-    if (claim.state === "starting") {
-      error(res, 409, "正在连接手动控制", "MANUAL_STARTING");
-      return;
-    }
-    if (claim.state === "reserved") {
-      try {
-        await confirmIdentity(device);
-      } catch {
-        manualControls.release(id, key, claim.session);
-        error(res, 503, "设备暂时不可连接");
-        return;
-      }
-      if (!manualControls.ready(id, claim.session)) {
-        error(res, 409, "本次手动控制已结束", "MANUAL_ENDED");
-        return;
-      }
-    }
-    writeJson(res, 200, { expiresAt: new Date(claim.session.expiresAt).toISOString() });
-    return;
-  }
-  if (kind === "sessions" && method === "DELETE") {
-    req.resume();
-    manualControls.release(id, key);
-    res.writeHead(204).end();
-    return;
-  }
-  if ((kind === "tap" || kind === "swipe") && method === "POST") {
-    const session = manualControls.get(id);
-    if (session && session.owner !== key) {
-      req.resume();
-      occupied();
-      return;
-    }
-    if (!session || session.starting) {
-      req.resume();
-      error(res, 409, "手动控制已超时，请重新开始", "MANUAL_ENDED");
-      return;
-    }
-    await sendGesture(req, res, device, id, session, kind);
-    return;
-  }
-  error(res, 404, "未知操作");
+  const device = devices.get(id);
+  if (!device) return error(res, 404, "未知设备");
+  if (req.method !== "GET" && !sameBrowser(req)) return error(res, 403, "不允许从其他网页操作设备");
+  const key = await browserKey(req, id);
+  if (!key) return error(res, 403, "请先登录 Simlock 控制台");
+  const run = manualOperations.get(req.method + "/" + kind);
+  if (!run) return error(res, 404, "未知操作");
+  await run({ req, res, device, id, key, kind });
 }
 async function sendConsole(incoming, res) {
   const status = incoming.statusCode ?? 502;
