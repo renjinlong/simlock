@@ -239,18 +239,33 @@ function deviceCommands() {
     button.onclick = () => performCommand(action);
     box.append(button);
   }
+  const download = node("a", "下载截图");
+  download.className = "button button-secondary";
+  download.download = "android-screen.png";
+  download.hidden = true;
+  box.append(download);
   return box;
 }
 function captureScreen() {
+  const s = current;
   const canvas = document.querySelector(screenSelector);
   canvas?.toBlob((blob) => {
-    if (!blob) return;
-    const link = node("a");
-    link.href = URL.createObjectURL(blob);
+    if (!blob || !s || current !== s || !s.control) return;
+    const link = s.commands.querySelector("a[download]");
+    clearCapture(s);
+    s.captureUrl = URL.createObjectURL(blob);
+    link.href = s.captureUrl;
     link.download = "android-screen-" + Date.now() + ".png";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+    link.hidden = false;
+    show(s, "截图已生成：下载截图");
   });
+}
+function clearCapture(s) {
+  if (s.captureUrl) URL.revokeObjectURL(s.captureUrl);
+  s.captureUrl = null;
+  const link = s.commands.querySelector("a[download]");
+  link.removeAttribute("href");
+  link.hidden = true;
 }
 function performCommand(action) {
   const s = current;
@@ -293,6 +308,7 @@ function closeTouch(s) {
   s.live = null;
   s.keys.clear();
   s.commands.hidden = true;
+  clearCapture(s);
   live?.socket.close();
 }
 function sendLive(s, tag, fields) {

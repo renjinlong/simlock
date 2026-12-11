@@ -60,7 +60,8 @@
   gap: 6px;
 }
 
-.mobile-crew-device-commands[hidden] {
+.mobile-crew-device-commands[hidden],
+.mobile-crew-device-commands [hidden] {
   display: none;
 }
 
