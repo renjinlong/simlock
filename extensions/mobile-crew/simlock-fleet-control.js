@@ -371,7 +371,7 @@ document.addEventListener("pointerdown", (event) => {
 });
 function moveLive(event) {
   const drag = gesture;
-  if (!drag?.s.live || drag.id !== event.pointerId) return;
+  if (!drag?.s.live || drag.id !== event.pointerId || !activeDrag(drag)) return;
   if (performance.now() - (drag.lastMove ?? 0) < 12) return;
   if (drag.s.live.socket.bufferedAmount > 4096) return;
   const p = point(drag.canvas, event, true);
@@ -424,12 +424,15 @@ async function sendGesture(s, { path, body, description }) {
     s.sending = false;
   }
 }
+function activeDrag({ s, canvas }) {
+  return current === s && canvas.isConnected && s.control && !s.sending;
+}
 document.addEventListener("pointerup", async (event) => {
   if (gesture?.id !== event.pointerId) return;
   const drag = gesture;
   gesture = null;
-  const { s, canvas } = drag;
-  if (current !== s || !canvas.isConnected || !s.control || s.sending) return;
+  const { s } = drag;
+  if (!activeDrag(drag)) return;
   if (Date.now() >= Date.parse(s.control.expiresAt)) {
     await end(s, true);
     return;
@@ -462,12 +465,16 @@ function wheel(event) {
   )
     event.preventDefault();
 }
+function focusedControl(event) {
+  return event.target === document.querySelector(screenSelector) ? current : null;
+}
+function hardwareShortcut(event) {
+  return event.metaKey || (document.fullscreenElement && event.code === "Escape");
+}
 function keyboard(event) {
-  const s = current;
+  const s = focusedControl(event);
   const usage = hidUsage(event.code);
-  if (!s?.live?.config || !usage || event.metaKey) return;
-  if (event.target !== document.querySelector(screenSelector)) return;
-  if (document.fullscreenElement && event.code === "Escape") return;
+  if (!s?.live?.config || !usage || hardwareShortcut(event)) return;
   const down = event.type === "keydown";
   if (!sendLive(s, KEY, { type: down ? "down" : "up", usage })) return;
   if (down) s.keys.add(usage);
@@ -475,8 +482,8 @@ function keyboard(event) {
   event.preventDefault();
 }
 function releaseKeys(event) {
-  const s = current;
-  if (!s || event.target !== document.querySelector(screenSelector)) return;
+  const s = focusedControl(event);
+  if (!s) return;
   for (const usage of s.keys) sendLive(s, KEY, { type: "up", usage });
   s.keys.clear();
 }
