@@ -369,11 +369,15 @@ document.addEventListener("pointerdown", (event) => {
     gesture = null;
   event.preventDefault();
 });
+function canSendMove(drag) {
+  return (
+    performance.now() - (drag.lastMove ?? 0) >= 12 && drag.s.live.socket.bufferedAmount <= 4096
+  );
+}
 function moveLive(event) {
   const drag = gesture;
   if (!drag?.s.live || drag.id !== event.pointerId || !activeDrag(drag)) return;
-  if (performance.now() - (drag.lastMove ?? 0) < 12) return;
-  if (drag.s.live.socket.bufferedAmount > 4096) return;
+  if (!canSendMove(drag)) return;
   const p = point(drag.canvas, event, true);
   if (!p || !sameScreen(drag.s, p)) return;
   if (sendLive(drag.s, TOUCH, { type: "move", x: p.x, y: p.y })) drag.lastMove = performance.now();
