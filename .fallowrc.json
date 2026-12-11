@@ -49,6 +49,10 @@
     ".dependency-cruiser.cycles.mjs",
     "vendor/screen-capture/scripts/*.mjs",
     "docs/internal/console-redesign/prototype/build.mjs",
+    // why: the optional MobileCrew proxy, its served browser script and its Node tests are independent entry points.
+    "extensions/mobile-crew/simlock-console-proxy.mjs",
+    "extensions/mobile-crew/simlock-fleet-control.js",
+    "extensions/mobile-crew/*.test.mjs",
     // why: packages/e2e/src/index.ts is the published package's one entry (its "exports"), and
     // config.sample.ts is a type-check fixture that `pnpm typecheck` compiles; nothing imports either.
     "packages/e2e/src/index.ts",

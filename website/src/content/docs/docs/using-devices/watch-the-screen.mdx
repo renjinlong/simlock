@@ -10,7 +10,7 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 
 **Result:** you see a device's screen live in the web console: an iOS simulator, an Android emulator, an Android phone or an iPhone.
 
-In the console you can only watch; you cannot tap or type. To stream and send input from your own tool, see [Stream the screen and send input from your own tool](/simlock/docs/using-devices/screen-and-input-api).
+In the standard console you can only watch; you cannot tap or type. To stream and send input from your own tool, see [Stream the screen and send input from your own tool](/simlock/docs/using-devices/screen-and-input-api). This fork also contains an optional [MobileCrew console extension](#use-mobilecrew-manual-control-on-android).
 
 ## Before you start
 
@@ -42,6 +42,35 @@ A device that is not running has no picture, and the page says why: shut down, s
 </Steps>
 
 **Check:** each watched device shows its screen. Only watched devices stream, and watched screens pause while the browser tab is hidden. This view never boots or leases a device.
+
+## Use MobileCrew manual control on Android
+
+MobileCrew is an optional add-on in the fork's `extensions/mobile-crew/` directory.
+It wraps an existing Simlock Gateway; it does not modify the daemon, its installed
+console files, or its device leases. Run it on a machine whose Android Debug Bridge
+(ADB) can already reach the devices you want to control.
+
+1. Install Node.js 22.13 or later and verify the Android targets with `adb devices -l`.
+2. Copy `extensions/mobile-crew/config.example.json` to a local file outside the
+   repository. Replace the example device ID with the `dev_…` ID from the Simlock
+   device page, the ADB address with the matching target in `adb devices -l`, and
+   the serial with the result of `adb -s <address> shell getprop ro.serialno`.
+3. From the clone, run
+   `node extensions/mobile-crew/simlock-console-proxy.mjs /path/to/mobile-crew.json`.
+   Open `http://127.0.0.1:4701` instead of opening the raw gateway port, and sign in
+   with your normal Simlock console token. Use an SSH tunnel if the proxy runs on
+   another machine; the proxy listens on loopback only.
+
+Watch a configured Android device to start manual control when it is free. Click
+the picture to tap, or drag and release to swipe. The manual control button sits
+next to **Stop watching**. A second viewer can still watch but cannot control
+that device until the first viewer ends manual control or times out. Each
+successful tap or swipe starts a new ten-minute idle period; watching by itself
+does not extend it.
+
+Manual control and agent leases are independent. Starting or ending manual
+control does not acquire, renew, or release a Simlock lease. All users who can
+sign in to the proxy's console may use its configured Android devices.
 
 ## What to expect
 

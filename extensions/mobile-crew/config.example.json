@@ -1,0 +1,12 @@
+{
+  "gateway": "http://127.0.0.1:4700",
+  "port": 4701,
+  "adb": "adb",
+  "devices": [
+    {
+      "id": "dev_EXAMPLE",
+      "address": "example-adb-serial",
+      "serial": "EXAMPLE-SERIAL"
+    }
+  ]
+}

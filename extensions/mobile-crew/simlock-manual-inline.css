@@ -1,0 +1,55 @@
+.stream-page .page-actions:has(> .mobile-crew-controls--inline) {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.mobile-crew-controls--inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.mobile-crew-controls--inline [role="status"] {
+  max-width: 15em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: light-dark(#475569,#b7c6dc);
+  font-size: 13px;
+}
+.mobile-crew-controls--inline button {
+  flex: none;
+  min-height: 44px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mobile-crew-controls--inline .mobile-crew-controls__start:not(:disabled) {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  color: #fff;
+}
+.mobile-crew-controls--inline .mobile-crew-controls__start:focus-visible,
+.mobile-crew-controls--inline .mobile-crew-controls__stop:focus-visible {
+  outline: 2px solid light-dark(#1d4ed8,#93c5fd);
+  outline-offset: 2px;
+}
+.mobile-crew-controls--inline .mobile-crew-controls__stop:disabled,
+.mobile-crew-controls--inline:has(.mobile-crew-controls__stop:not(:disabled)) .mobile-crew-controls__start {
+  display: none;
+}
+@media (max-width:600px) {
+  .mobile-crew-controls--inline [role="status"] {max-width: 8em;}
+}
+
+.mobile-crew-controls--inline .mobile-crew-controls__start:disabled {
+  background: light-dark(#e2e8f0,#263548);
+  border-color: light-dark(#cbd5e1,#41556e);
+  color: light-dark(#475569,#c1cbd8);
+  opacity: 1;
+  cursor: not-allowed;
+}
+.stream-page:has(.mobile-crew-controls__stop:not(:disabled)) canvas[aria-label="The device's screen"] {
+  touch-action: none;
+  user-select: none;
+}
+
+.mobile-crew-controls--inline[hidden] { display: none; }
