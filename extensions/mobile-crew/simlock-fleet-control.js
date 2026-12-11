@@ -1,3 +1,13 @@
+import {
+  connectTouch,
+  hidUsage,
+  inputPacket,
+  TOUCH,
+  BUTTON,
+  KEY,
+  SCROLL,
+} from "./simlock-touch-client.js";
+
 // why: the proxy validates which device IDs the current console can control.
 const browserSession = crypto.randomUUID();
 const screenSelector = 'canvas[aria-label="The device\'s screen"]';
@@ -39,6 +49,7 @@ function markBusy(s) {
 }
 function clearControlState(s) {
   s.control = null;
+  closeTouch(s);
   clearTimeout(s.timer);
   s.stop.disabled = true;
 }
@@ -46,6 +57,7 @@ function applyStatus(s, status) {
   const previouslyBusy = s.occupied;
   const first = !s.allowed;
   s.allowed = status.enabled;
+  s.liveSupported = status.liveInput;
   s.root.hidden = false;
   if (status.state === "occupied") {
     clearControlState(s);
@@ -93,6 +105,7 @@ function scheduleExpiry(s) {
 async function end(s, expired = false) {
   if (!s.control) return;
   s.control = null;
+  closeTouch(s);
   s.epoch++;
   s.ending = true;
   clearTimeout(s.timer);
@@ -110,6 +123,7 @@ async function end(s, expired = false) {
 }
 async function begin(s) {
   if (s.start.disabled) return;
+  s.retriedTouch = false;
   s.attempted = true;
   s.epoch++;
   s.beginning = true;
@@ -123,7 +137,8 @@ async function begin(s) {
     }
     scheduleExpiry(s);
     s.stop.disabled = false;
-    show(s, "可点击或拖动滑屏；10 分钟无操作会停止");
+    if (s.liveSupported) enableTouch(s);
+    else show(s, "可点击或拖动滑屏；10 分钟无操作会停止");
   } catch (e) {
     if (s.control) await end(s);
     if (e.code === "MANUAL_BUSY") markBusy(s);
@@ -181,7 +196,8 @@ function mountControls(id, watch) {
   root.hidden = true;
   start.type = stop.type = "button";
   start.disabled = stop.disabled = true;
-  root.append(status, start, stop);
+  const commands = deviceCommands();
+  root.append(status, commands, start, stop);
   watch.before(root);
   const s = {
     id,
@@ -189,6 +205,8 @@ function mountControls(id, watch) {
     start,
     stop,
     status,
+    commands,
+    keys: new Set(),
     allowed: false,
     occupied: false,
     attempted: false,
@@ -203,6 +221,92 @@ function mountControls(id, watch) {
   show(s, "正在确认登录…");
   s.statusTimer = setInterval(() => void pollStatus(s), 2500);
   void pollStatus(s);
+}
+function deviceCommands() {
+  const box = node("div");
+  box.className = "mobile-crew-device-commands";
+  box.hidden = true;
+  for (const [label, action] of [
+    ["返回", "back"],
+    ["主页", "home"],
+    ["最近任务", "app_switcher"],
+    ["截图", "capture"],
+    ["全屏", "fullscreen"],
+  ]) {
+    const button = node("button", label);
+    button.type = "button";
+    button.className = "button button-secondary";
+    button.onclick = () => performCommand(action);
+    box.append(button);
+  }
+  return box;
+}
+function captureScreen() {
+  const canvas = document.querySelector(screenSelector);
+  canvas?.toBlob((blob) => {
+    if (!blob) return;
+    const link = node("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "android-screen-" + Date.now() + ".png";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+  });
+}
+function performCommand(action) {
+  const s = current;
+  if (action === "capture") captureScreen();
+  else if (action === "fullscreen")
+    void document
+      .querySelector(screenSelector)
+      ?.requestFullscreen()
+      .catch(() => {});
+  else if (s) sendLive(s, BUTTON, { button: action });
+}
+function enableTouch(s) {
+  show(s, "正在连接实时触控…");
+  s.live = connectTouch(
+    s.id,
+    sessionStorage.getItem("simlock.operatorToken") ?? "",
+    browserSession,
+    (live) => {
+      if (current !== s || s.live !== live) return;
+      s.commands.hidden = !live.config;
+      if (live.config) show(s, "实时触控就绪：拖动、长按或使用键盘");
+      else if (s.control) retryTouch(s, live);
+    },
+  );
+}
+function retryTouch(s, previous) {
+  if (s.retriedTouch) {
+    void end(s);
+    show(s, "实时触控断开，请重新开始");
+    return;
+  }
+  s.retriedTouch = true;
+  show(s, "实时触控断开，正在重连…");
+  setTimeout(() => {
+    if (current === s && s.control && s.live === previous) enableTouch(s);
+  }, 650);
+}
+function closeTouch(s) {
+  const live = s.live;
+  s.live = null;
+  s.keys.clear();
+  s.commands.hidden = true;
+  live?.socket.close();
+}
+function sendLive(s, tag, fields) {
+  const socket = s.live?.socket;
+  if (socket?.readyState !== WebSocket.OPEN || !s.live.config || !s.control) return false;
+  socket.send(inputPacket(tag, fields));
+  s.control.expiresAt = new Date(Date.now() + 600000).toISOString();
+  scheduleExpiry(s);
+  return true;
+}
+function sameScreen(s, p) {
+  const cfg = s.live?.config;
+  if (!cfg) return !s.liveSupported;
+  return Math.abs(cfg.width / cfg.height - p.frameWidth / p.frameHeight) < 0.05;
 }
 function point(canvas, event, clamp = false) {
   const box = canvas.getBoundingClientRect(),
@@ -242,7 +346,7 @@ function prepareDrag(event) {
     return null;
   }
   const start = point(canvas, event);
-  if (!start) return null;
+  if (!start || !sameScreen(s, start)) return null;
   return {
     s,
     canvas,
@@ -257,15 +361,38 @@ document.addEventListener("pointerdown", (event) => {
   if (gesture || !event.isPrimary || event.button !== 0) return;
   gesture = prepareDrag(event);
   if (!gesture) return;
-  gesture.canvas.setPointerCapture(event.pointerId);
+  const { s, canvas, start } = gesture;
+  canvas.setPointerCapture(event.pointerId);
+  canvas.tabIndex = 0;
+  canvas.focus({ preventScroll: true });
+  if (s.liveSupported && !sendLive(s, TOUCH, { type: "begin", x: start.x, y: start.y }))
+    gesture = null;
   event.preventDefault();
 });
-document.addEventListener("pointercancel", (event) => {
-  if (gesture?.id === event.pointerId) gesture = null;
-});
-document.addEventListener("lostpointercapture", (event) => {
-  if (gesture?.id === event.pointerId) gesture = null;
-});
+function moveLive(event) {
+  const drag = gesture;
+  if (!drag?.s.live || drag.id !== event.pointerId) return;
+  if (performance.now() - (drag.lastMove ?? 0) < 12) return;
+  if (drag.s.live.socket.bufferedAmount > 4096) return;
+  const p = point(drag.canvas, event, true);
+  if (!p || !sameScreen(drag.s, p)) return;
+  if (sendLive(drag.s, TOUCH, { type: "move", x: p.x, y: p.y })) drag.lastMove = performance.now();
+}
+function finishLive(drag, event) {
+  const pointAtEnd = event?.type === "pointerup" ? point(drag.canvas, event, true) : null;
+  const p = pointAtEnd && sameScreen(drag.s, pointAtEnd) ? pointAtEnd : drag.start;
+  sendLive(drag.s, TOUCH, { type: "end", x: p.x, y: p.y });
+  show(drag.s, "已发送触控；空闲计时重新开始");
+}
+function cancelDrag(event) {
+  if (gesture?.id !== event.pointerId) return;
+  const drag = gesture;
+  gesture = null;
+  if (drag.s.liveSupported) finishLive(drag, event);
+}
+document.addEventListener("pointermove", moveLive);
+document.addEventListener("pointercancel", cancelDrag);
+document.addEventListener("lostpointercapture", cancelDrag);
 function gestureFromDrag(drag, event) {
   const { canvas, start } = drag;
   const endPoint = point(canvas, event, true);
@@ -307,6 +434,10 @@ document.addEventListener("pointerup", async (event) => {
     await end(s, true);
     return;
   }
+  if (s.liveSupported) {
+    finishLive(drag, event);
+    return;
+  }
   const payload = gestureFromDrag(drag, event);
   if (!payload) {
     show(s, "画面方向已变，请重新操作");
@@ -314,6 +445,45 @@ document.addEventListener("pointerup", async (event) => {
   }
   await sendGesture(s, payload);
 });
+function wheel(event) {
+  const s = current,
+    canvas = document.querySelector(screenSelector);
+  if (!s?.live?.config || event.target !== canvas) return;
+  const p = point(canvas, event);
+  if (!p || !sameScreen(s, p)) return;
+  const clamp = (n) => Math.max(-1, Math.min(1, n));
+  if (
+    sendLive(s, SCROLL, {
+      x: p.x,
+      y: p.y,
+      dx: -clamp(event.deltaX / 240),
+      dy: -clamp(event.deltaY / 240),
+    })
+  )
+    event.preventDefault();
+}
+function keyboard(event) {
+  const s = current;
+  const usage = hidUsage(event.code);
+  if (!s?.live?.config || !usage || event.metaKey) return;
+  if (event.target !== document.querySelector(screenSelector)) return;
+  if (document.fullscreenElement && event.code === "Escape") return;
+  const down = event.type === "keydown";
+  if (!sendLive(s, KEY, { type: down ? "down" : "up", usage })) return;
+  if (down) s.keys.add(usage);
+  else s.keys.delete(usage);
+  event.preventDefault();
+}
+function releaseKeys(event) {
+  const s = current;
+  if (!s || event.target !== document.querySelector(screenSelector)) return;
+  for (const usage of s.keys) sendLive(s, KEY, { type: "up", usage });
+  s.keys.clear();
+}
+document.addEventListener("wheel", wheel, { passive: false });
+document.addEventListener("keydown", keyboard);
+document.addEventListener("keyup", keyboard);
+document.addEventListener("focusout", releaseKeys);
 window.addEventListener("pagehide", () => {
   if (current) void end(current);
 });

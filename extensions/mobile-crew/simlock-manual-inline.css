@@ -53,3 +53,20 @@
 }
 
 .mobile-crew-controls--inline[hidden] { display: none; }
+
+.mobile-crew-device-commands {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mobile-crew-device-commands[hidden] {
+  display: none;
+}
+
+.stream-page canvas:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  object-fit: contain;
+  background: #000;
+}

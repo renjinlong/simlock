@@ -6,6 +6,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { BUTTON, TOUCH, hidUsage, inputPacket } from "./simlock-touch-client.js";
 import {
   androidGesture,
   createManualControls,
@@ -15,6 +16,26 @@ import {
 
 const viewport = "Viewport INTERNAL: displayId=0, logicalFrame=[0, 0, 720, 1280], isActive=[1]";
 const point = (x, y) => ({ x, y, frameWidth: 404, frameHeight: 720 });
+
+test("real-time packets keep press, motion, and release independent", () => {
+  for (const type of ["begin", "move", "end"]) {
+    const frame = inputPacket(TOUCH, { type, x: 0.5, y: 0.25 });
+    assert.equal(frame[0], 3);
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(frame.subarray(1))), {
+      type,
+      x: 0.5,
+      y: 0.25,
+    });
+  }
+  assert.equal(inputPacket(BUTTON, { button: "back" })[0], 4);
+});
+
+test("keyboard mapping uses HID codes and ignores unsupported keys", () => {
+  assert.equal(hidUsage("KeyA"), 4);
+  assert.equal(hidUsage("Digit0"), 39);
+  assert.equal(hidUsage("ArrowUp"), 82);
+  assert.equal(hidUsage("F5"), undefined);
+});
 
 test("tap and upward swipe map to the current Android display", () => {
   assert.deepEqual(androidGesture("tap", point(0.5, 0.5), viewport), ["tap", "360", "640"]);

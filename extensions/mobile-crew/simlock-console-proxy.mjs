@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { execFile as exec } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
+import { installLiveInput, loadLiveInput } from "./simlock-live-input.mjs";
 import {
   androidGesture,
   createManualControls,
@@ -33,6 +34,7 @@ const adb = config.adb ?? "adb";
 if (typeof adb !== "string" || !(adb === "adb" || adb.startsWith("/"))) {
   throw new Error("The ADB command must be adb or an absolute file path");
 }
+const native = await loadLiveInput(config.simlockDist, adb);
 if (!Array.isArray(config.devices) || !config.devices.length) {
   throw new Error("Declare one or more Android devices");
 }
@@ -60,6 +62,13 @@ const assets = new Map([
     {
       type: "text/javascript; charset=utf-8",
       body: readFileSync(new URL("./simlock-fleet-control.js", import.meta.url)),
+    },
+  ],
+  [
+    "/mobile-crew-assets/simlock-touch-client.js",
+    {
+      type: "text/javascript; charset=utf-8",
+      body: readFileSync(new URL("./simlock-touch-client.js", import.meta.url)),
     },
   ],
   [
@@ -176,7 +185,7 @@ function controlState(id, key) {
   return session.starting ? "starting" : "controlling";
 }
 function reportStatus({ res, id, key }) {
-  writeJson(res, 200, { enabled: true, state: controlState(id, key) });
+  writeJson(res, 200, { enabled: true, state: controlState(id, key), liveInput: !!native });
 }
 async function confirmClaim(device, id, key, session) {
   try {
@@ -222,13 +231,34 @@ const manualOperations = new Map([
   ["POST/tap", gestureRequest],
   ["POST/swipe", gestureRequest],
 ]);
-async function browserKey(req, id) {
-  const token = req.headers.authorization?.match(/^Bearer (slk_[A-Za-z0-9_-]+)$/)?.[1];
-  const browser = req.headers["x-mobilecrew-session"];
-  if (!token || !/^[a-f0-9-]{36}$/.test(browser ?? "") || !(await canView(token))) return null;
+async function ownerKey(token, browser, id) {
+  if (
+    !/^slk_[A-Za-z0-9_-]{1,250}$/.test(token ?? "") ||
+    !/^[a-f0-9-]{36}$/.test(browser ?? "") ||
+    !(await canView(token))
+  )
+    return null;
   return createHash("sha256")
     .update(token + "\n" + browser + "\n" + id)
     .digest("hex");
+}
+function browserKey(req, id) {
+  const token = req.headers.authorization?.match(/^Bearer (slk_[A-Za-z0-9_-]+)$/)?.[1];
+  return ownerKey(token, req.headers["x-mobilecrew-session"], id);
+}
+async function authorizeLive(req, id, token, browser) {
+  const device = devices.get(id);
+  if (!device || !sameBrowser(req)) return null;
+  const owner = await ownerKey(token, browser, id);
+  const session = manualControls.get(id);
+  if (!owner || session?.owner !== owner || session.starting) return null;
+  await confirmIdentity(device);
+  return {
+    id,
+    device,
+    alive: () => manualControls.get(id) === session,
+    touch: () => Object.assign(session, extendSession(Date.now())),
+  };
 }
 async function manual(req, res, url) {
   const route = url.pathname.match(
@@ -325,4 +355,5 @@ const server = http.createServer((req, res) => {
   req.pipe(upstream);
   res.on("close", () => upstream.destroy());
 });
+if (native) installLiveInput(server, native, authorizeLive);
 server.listen(port, "127.0.0.1", () => console.log("MobileCrew console: http://127.0.0.1:" + port));

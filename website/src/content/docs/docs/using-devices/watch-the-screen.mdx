@@ -68,6 +68,14 @@ that device until the first viewer ends manual control or times out. Each
 successful tap or swipe starts a new ten-minute idle period; watching by itself
 does not extend it.
 
+Set `simlockDist` to the absolute `dist` directory of the Simlock 0.11.0
+installation on the proxy host to enable live scrcpy input. With that setting,
+the Android screen follows the pointer as you drag, and holding the pointer
+down performs a long press. Use a mouse wheel or trackpad to scroll, and focus
+the Android picture to send supported physical keyboard keys. A nearby toolbar
+offers **Back**, **Home**, **Recent apps**, a PNG screenshot download, and full screen.
+Without `simlockDist`, the extension falls back to tap and swipe-on-release.
+
 Manual control and agent leases are independent. Starting or ending manual
 control does not acquire, renew, or release a Simlock lease. All users who can
 sign in to the proxy's console may use its configured Android devices.
