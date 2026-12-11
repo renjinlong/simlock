@@ -1,7 +1,9 @@
 export const IDLE_MS = 600000;
+const LIVE_CONNECT_MS = 25000;
+const LIVE_RECONNECT_MS = 8000;
 
 function validSession(session, now) {
-  return Boolean(session && now < session.expiresAt);
+  return Boolean(session && now < session.expiresAt && now < (session.connectBy ?? Infinity));
 }
 export function extendSession(now) {
   return { expiresAt: now + IDLE_MS };
@@ -49,10 +51,20 @@ export function createManualControls(clock = Date.now) {
       entries.set(id, session);
       return { state: "reserved", session };
     },
-    ready(id, session) {
+    ready(id, session, needsLive = false) {
       if (get(id) !== session) return false;
-      Object.assign(session, extendSession(clock()), { starting: false });
+      const now = clock();
+      Object.assign(session, extendSession(now), { starting: false });
+      if (needsLive) session.connectBy = now + LIVE_CONNECT_MS;
       return true;
+    },
+    connected(id, session) {
+      if (get(id) !== session) return false;
+      delete session.connectBy;
+      return true;
+    },
+    disconnected(id, session) {
+      if (get(id) === session) session.connectBy = clock() + LIVE_RECONNECT_MS;
     },
     release(id, owner, expected) {
       const held = get(id);

@@ -82,6 +82,35 @@ test("manual ownership is per device and expiry follows the latest activity", ()
   assert.equal(controls.reserve("dev_one", "B").state, "reserved");
 });
 
+test("a live controller gets a bounded reconnect window without extending its idle period", () => {
+  let now = 0;
+  const controls = createManualControls(() => now);
+  const a = controls.reserve("dev_one", "A").session;
+  assert.equal(controls.ready("dev_one", a, true), true);
+  assert.equal(controls.connected("dev_one", a), true);
+  now = 1000;
+  controls.disconnected("dev_one", a);
+  now = 8999;
+  assert.equal(controls.reserve("dev_one", "B").state, "occupied");
+  assert.equal(controls.connected("dev_one", a), true);
+  assert.equal(a.expiresAt, IDLE_MS);
+  controls.disconnected("dev_one", a);
+  now = 16999;
+  const b = controls.reserve("dev_one", "B");
+  assert.equal(b.state, "reserved");
+  assert.equal(controls.release("dev_one", "A", a), false);
+  assert.equal(controls.get("dev_one"), b.session);
+});
+
+test("a manual request without a live connection is not left occupying the device", () => {
+  let now = 0;
+  const controls = createManualControls(() => now);
+  const a = controls.reserve("dev_one", "A").session;
+  controls.ready("dev_one", a, true);
+  now = 25000;
+  assert.equal(controls.reserve("dev_one", "B").state, "reserved");
+});
+
 async function listen(server) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");

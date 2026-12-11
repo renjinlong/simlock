@@ -1,12 +1,4 @@
-import {
-  connectTouch,
-  hidUsage,
-  inputPacket,
-  TOUCH,
-  BUTTON,
-  KEY,
-  SCROLL,
-} from "./simlock-touch-client.js";
+import { connectTouch, hidUsage, inputPacket, TOUCH, KEY, SCROLL } from "./simlock-touch-client.js";
 
 // why: the proxy validates which device IDs the current console can control.
 const browserSession = crypto.randomUUID();
@@ -123,7 +115,7 @@ async function end(s, expired = false) {
 }
 async function begin(s) {
   if (s.start.disabled) return;
-  s.retriedTouch = false;
+  s.touchRetries = 0;
   s.attempted = true;
   s.epoch++;
   s.beginning = true;
@@ -196,8 +188,7 @@ function mountControls(id, watch) {
   root.hidden = true;
   start.type = stop.type = "button";
   start.disabled = stop.disabled = true;
-  const commands = deviceCommands();
-  root.append(status, commands, start, stop);
+  root.append(status, start, stop);
   watch.before(root);
   const s = {
     id,
@@ -205,7 +196,6 @@ function mountControls(id, watch) {
     start,
     stop,
     status,
-    commands,
     keys: new Set(),
     allowed: false,
     occupied: false,
@@ -222,61 +212,6 @@ function mountControls(id, watch) {
   s.statusTimer = setInterval(() => void pollStatus(s), 2500);
   void pollStatus(s);
 }
-function deviceCommands() {
-  const box = node("div");
-  box.className = "mobile-crew-device-commands";
-  box.hidden = true;
-  for (const [label, action] of [
-    ["返回", "back"],
-    ["主页", "home"],
-    ["最近任务", "app_switcher"],
-    ["截图", "capture"],
-    ["全屏", "fullscreen"],
-  ]) {
-    const button = node("button", label);
-    button.type = "button";
-    button.className = "button button-secondary";
-    button.onclick = () => performCommand(action);
-    box.append(button);
-  }
-  const download = node("a", "下载截图");
-  download.className = "button button-secondary";
-  download.download = "android-screen.png";
-  download.hidden = true;
-  box.append(download);
-  return box;
-}
-function captureScreen() {
-  const s = current;
-  const canvas = document.querySelector(screenSelector);
-  canvas?.toBlob((blob) => {
-    if (!blob || !s || current !== s || !s.control) return;
-    const link = s.commands.querySelector("a[download]");
-    clearCapture(s);
-    s.captureUrl = URL.createObjectURL(blob);
-    link.href = s.captureUrl;
-    link.download = "android-screen-" + Date.now() + ".png";
-    link.hidden = false;
-    show(s, "截图已生成：下载截图");
-  });
-}
-function clearCapture(s) {
-  if (s.captureUrl) URL.revokeObjectURL(s.captureUrl);
-  s.captureUrl = null;
-  const link = s.commands.querySelector("a[download]");
-  link.removeAttribute("href");
-  link.hidden = true;
-}
-function performCommand(action) {
-  const s = current;
-  if (action === "capture") captureScreen();
-  else if (action === "fullscreen")
-    void document
-      .querySelector(screenSelector)
-      ?.requestFullscreen()
-      .catch(() => {});
-  else if (s) sendLive(s, BUTTON, { button: action });
-}
 function enableTouch(s) {
   show(s, "正在连接实时触控…");
   s.live = connectTouch(
@@ -285,31 +220,30 @@ function enableTouch(s) {
     browserSession,
     (live) => {
       if (current !== s || s.live !== live) return;
-      s.commands.hidden = !live.config;
-      if (live.config) show(s, "实时触控就绪：拖动、长按或使用键盘");
-      else if (s.control) retryTouch(s, live);
+      if (live.config) {
+        s.touchRetries = 0;
+        show(s, "实时触控就绪：拖动、长按或使用键盘");
+      } else if (s.control) retryTouch(s, live);
     },
   );
 }
 function retryTouch(s, previous) {
-  if (s.retriedTouch) {
+  const delay = [650, 1600, 2400][s.touchRetries++];
+  if (delay === undefined) {
     void end(s);
     show(s, "实时触控断开，请重新开始");
     return;
   }
-  s.retriedTouch = true;
   show(s, "实时触控断开，正在重连…");
   setTimeout(() => {
     if (current === s && s.control && s.live === previous) enableTouch(s);
-  }, 650);
+  }, delay);
 }
 function closeTouch(s) {
   const live = s.live;
   s.live = null;
   s.keys.clear();
-  s.commands.hidden = true;
-  clearCapture(s);
-  live?.socket.close();
+  live?.socket.close(1000, "manual-end");
 }
 function sendLive(s, tag, fields) {
   const socket = s.live?.socket;

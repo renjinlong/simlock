@@ -73,14 +73,39 @@ async function releaseInput(input, state) {
   for (const usage of state.keys) await input.send({ kind: "key", type: "up", usage });
   await input.close();
 }
+function watchConnection(socket, isAlive) {
+  let awaitingPong = false;
+  let nextPing = Date.now() + 5000;
+  socket.on("pong", () => {
+    awaitingPong = false;
+  });
+  const timer = setInterval(() => {
+    if (!isAlive()) {
+      socket.close(4001, "Manual control ended");
+      return;
+    }
+    const now = Date.now();
+    if (now < nextPing) return;
+    if (awaitingPong) {
+      socket.terminate();
+      return;
+    }
+    awaitingPong = true;
+    nextPing = now + 5000;
+    socket.ping();
+  }, 700);
+  timer.unref();
+  return timer;
+}
 async function serve(socket, ctx, native, sockets) {
   const controller = new AbortController();
   const state = { point: null, keys: new Set() };
   const signal = controller.signal;
   const fail = () => socket.close(1011, "Android input unavailable");
   let input;
-  const cleanup = () => {
+  const cleanup = (code, reason) => {
     controller.abort();
+    ctx.detached(code === 1000 && String(reason) === "manual-end");
     if (input)
       void releaseInput(input, state)
         .catch(() => {})
@@ -90,10 +115,7 @@ async function serve(socket, ctx, native, sockets) {
   };
   socket.once("close", cleanup);
   socket.on("error", () => socket.terminate());
-  const alive = setInterval(() => {
-    if (!ctx.alive()) socket.close(4001, "Manual control ended");
-  }, 700);
-  alive.unref();
+  const alive = watchConnection(socket, ctx.alive);
   try {
     const opened = await native.input.open(ctx.device, signal);
     if (opened.unavailable) {
@@ -153,6 +175,10 @@ export function installLiveInput(server, native, authorize) {
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
+      if (!ctx.attached()) {
+        ws.close(4001, "Manual control ended");
+        return;
+      }
       sockets.add(ctx.id);
       void serve(ws, ctx, native, sockets);
     });

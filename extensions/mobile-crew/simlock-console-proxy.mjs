@@ -190,7 +190,7 @@ function reportStatus({ res, id, key }) {
 async function confirmClaim(device, id, key, session) {
   try {
     await confirmIdentity(device);
-    return manualControls.ready(id, session);
+    return manualControls.ready(id, session, !!native);
   } catch {
     manualControls.release(id, key, session);
     return null;
@@ -257,6 +257,11 @@ async function authorizeLive(req, id, token, browser) {
     id,
     device,
     alive: () => manualControls.get(id) === session,
+    attached: () => manualControls.connected(id, session),
+    detached: (ended) => {
+      if (ended) manualControls.release(id, owner, session);
+      else manualControls.disconnected(id, session);
+    },
     touch: () => Object.assign(session, extendSession(Date.now())),
   };
 }
